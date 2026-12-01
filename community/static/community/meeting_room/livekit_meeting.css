@@ -871,31 +871,225 @@
    14. MOBILE RESPONSIVENESS
    ============================================================ */
 
+/* ============================================================
+   14. MOBILE-FIRST MEETING EXPERIENCE
+   ============================================================ */
+
 @media (max-width: 600px) {
 
+    /* Full-screen phone meeting interface */
+
     #livekit-meeting-panel {
-        padding: 10px;
+        position: fixed;
+        inset: 0;
+
+        display: flex;
+        flex-direction: column;
+
+        width: 100%;
+        height: 100vh;
+        height: 100dvh;
+
+        padding: 12px;
+
+        gap: 10px;
+
+        overflow: hidden;
+
+        background: #090b0f;
     }
+
+
+    /* Compact meeting header */
 
     #livekit-meeting-panel .livekit-meeting-header,
     #livekit-meeting-panel .cv-livekit-panel-header {
-        gap: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
 
-        min-height: 54px;
-        margin-bottom: 10px;
+        flex: 0 0 auto;
+
+        min-height: 48px;
+
+        margin: 0;
+        padding: 0 4px;
     }
+
 
     #livekit-meeting-panel #livekit-meeting-title {
-        font-size: 17px;
+        margin: 0 0 4px;
+
+        font-size: 15px;
+        font-weight: 700;
     }
+
 
     #livekit-meeting-panel #livekit-meeting-status {
-        font-size: 12px;
+        font-size: 11px;
     }
 
-    #livekit-meeting-panel #livekit-participants {
-        grid-template-columns: minmax(0, 1fr);
+
+    #livekit-meeting-panel #livekit-close-panel {
+        width: 36px;
+        height: 36px;
+
+        border-radius: 50%;
     }
+
+
+    /* Main meeting area */
+
+    #livekit-meeting-panel .livekit-meeting-layout {
+        display: grid;
+
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+
+        flex: 1 1 auto;
+
+        width: 100%;
+        min-width: 0;
+        min-height: 0;
+
+        gap: 10px;
+
+        overflow: hidden;
+    }
+
+
+    /* Participant video area */
+
+    #livekit-meeting-panel #livekit-participants {
+        display: flex;
+
+        flex-direction: row;
+        align-items: stretch;
+
+        gap: 10px;
+
+        width: 100%;
+        min-width: 0;
+        min-height: 0;
+
+        padding: 0;
+
+        overflow-x: auto;
+        overflow-y: hidden;
+
+        scroll-snap-type: x mandatory;
+        overscroll-behavior-x: contain;
+
+        scrollbar-width: none;
+    }
+
+
+    #livekit-meeting-panel #livekit-participants::-webkit-scrollbar {
+        display: none;
+    }
+
+
+    /* Main participant cards */
+
+    #livekit-meeting-panel .livekit-participant,
+    #livekit-meeting-panel .cv-livekit-participant {
+        position: relative;
+
+        display: flex;
+        flex-direction: column;
+
+        flex: 0 0 100%;
+
+        width: 100%;
+        min-width: 0;
+        min-height: 0;
+
+        aspect-ratio: auto;
+
+        scroll-snap-align: center;
+
+        overflow: hidden;
+
+        background: #171a21;
+
+        border: 1px solid #30343b;
+        border-radius: 18px;
+    }
+
+
+    /* Participant name */
+
+    #livekit-meeting-panel .livekit-participant-name,
+    #livekit-meeting-panel .cv-livekit-participant-name {
+        position: absolute;
+        top: 10px;
+        left: 10px;
+
+        z-index: 2;
+
+        display: inline-flex;
+
+        min-height: 30px;
+
+        padding: 6px 11px;
+
+        background: rgba(0, 0, 0, 0.65);
+
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 20px;
+
+        font-size: 11px;
+
+        backdrop-filter: blur(8px);
+    }
+
+
+    /* Participant video */
+
+    #livekit-meeting-panel .livekit-participant-media {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+
+        flex: 1 1 auto;
+
+        width: 100%;
+        min-width: 0;
+        min-height: 0;
+
+        overflow: hidden;
+
+        background: #111318;
+    }
+
+
+    #livekit-meeting-panel .livekit-camera-video {
+        display: block;
+
+        width: 100%;
+        height: 100%;
+
+        object-fit: cover;
+    }
+
+
+    /* Camera disabled */
+
+    #livekit-meeting-panel .livekit-camera-placeholder {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+
+        flex: 1 1 auto;
+
+        min-height: 0;
+
+        font-size: 14px;
+        color: #cbd5e1;
+    }
+
+
+    /* Single participant */
 
     #livekit-meeting-panel
     #livekit-participants:not(.livekit-participants-sidebar)
@@ -903,46 +1097,228 @@
     #livekit-meeting-panel
     #livekit-participants:not(.livekit-participants-sidebar)
     > .cv-livekit-participant:only-child {
-        max-width: 100%;
+        flex: 0 0 100%;
+
+        width: 100%;
+        max-width: none;
+
+        aspect-ratio: auto;
     }
+
+
+    /* Screen sharing */
+
+    #livekit-meeting-panel
+    .livekit-meeting-layout.livekit-is-presenting {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr) 112px;
+
+        gap: 10px;
+    }
+
+
+    #livekit-meeting-panel .livekit-presentation {
+        display: flex;
+
+        min-width: 0;
+        min-height: 0;
+
+        border-radius: 14px;
+    }
+
+
+    #livekit-meeting-panel .livekit-presentation-header {
+        min-height: 34px;
+
+        padding: 7px 12px;
+
+        font-size: 11px;
+    }
+
+
+    #livekit-meeting-panel .livekit-presentation-media {
+        min-height: 0;
+    }
+
+
+    #livekit-meeting-panel .livekit-screen-share-video {
+        width: 100%;
+        height: 100%;
+
+        object-fit: contain;
+    }
+
+
+    /* Participant thumbnails during screen sharing */
+
+    #livekit-meeting-panel
+    .livekit-participants-sidebar {
+        display: flex !important;
+
+        flex-direction: row;
+
+        gap: 8px;
+
+        width: 100%;
+        max-width: 100%;
+
+        min-width: 0;
+        min-height: 0;
+
+        padding: 0;
+
+        overflow-x: auto;
+        overflow-y: hidden;
+
+        scrollbar-width: none;
+    }
+
+
+    #livekit-meeting-panel
+    .livekit-participants-sidebar::-webkit-scrollbar {
+        display: none;
+    }
+
 
     #livekit-meeting-panel
     .livekit-participants-sidebar .livekit-participant,
     #livekit-meeting-panel
     .livekit-participants-sidebar .cv-livekit-participant {
-        flex: 0 0 150px;
-        width: 150px;
+        flex: 0 0 105px;
+
+        width: 105px;
+        min-height: 0;
+
+        aspect-ratio: 4 / 3;
     }
+
+
+    #livekit-meeting-panel
+    .livekit-participants-sidebar .livekit-participant-media {
+        min-height: 0;
+    }
+
+
+    /* Bottom meeting controls */
 
     #livekit-meeting-panel .livekit-meeting-controls,
     #livekit-meeting-panel .cv-livekit-controls {
+        display: flex;
+
+        align-items: center;
         justify-content: center;
+
+        flex-wrap: wrap;
+
+        flex: 0 0 auto;
 
         gap: 8px;
 
-        max-height: 160px;
+        width: 100%;
+
+        min-height: 66px;
+        max-height: 112px;
+
+        margin: 0;
+
+        padding: 10px 6px;
+
+        overflow-y: auto;
+
+        background: #171a21;
+
+        border: 1px solid #30343b;
+        border-radius: 18px;
+    }
+
+
+    /* Mobile buttons */
+
+    #livekit-meeting-panel button {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+
+        min-height: 42px;
+
+        padding: 10px 12px;
+
+        border-radius: 24px;
+
+        font-size: 11px;
+        font-weight: 600;
+
+        white-space: nowrap;
+    }
+
+
+    #livekit-meeting-panel button svg {
+        width: 17px;
+        height: 17px;
+    }
+
+
+    /* Microphone and camera */
+
+    #livekit-meeting-panel #livekit-toggle-microphone,
+    #livekit-meeting-panel #livekit-toggle-camera {
+        background: #30343b;
+        border-color: #454950;
+    }
+
+
+    /* Screen sharing */
+
+    #livekit-meeting-panel #livekit-toggle-screen-share {
+        background: #14532d;
+        border-color: #166534;
+    }
+
+
+    /* Leave and end meeting */
+
+    #livekit-meeting-panel #livekit-leave-meeting,
+    #livekit-meeting-panel #livekit-end-meeting {
+        background: #991b1b;
+        border-color: #dc2626;
+    }
+
+
+    /* Screen-sharing permissions */
+
+    #livekit-meeting-panel .livekit-screen-share-permissions {
+        flex: 0 0 auto;
+
+        max-height: 120px;
+
+        margin: 0;
 
         padding: 10px;
 
         overflow-y: auto;
+
+        border-radius: 12px;
     }
 
-    #livekit-meeting-panel button {
-        min-height: 38px;
 
-        padding: 9px 11px;
-
+    #livekit-meeting-panel
+    .livekit-screen-share-permissions h3 {
         font-size: 12px;
     }
 
+
     #livekit-meeting-panel
-    .livekit-screen-share-permissions {
-        max-height: 140px;
-        padding: 12px;
+    .livekit-screen-share-permissions h4 {
+        font-size: 11px;
+    }
+
+
+    #livekit-meeting-panel
+    #livekit-screen-share-request-status {
+        font-size: 11px;
     }
 
 }
-
 
 /* ============================================================
    15. REDUCED MOTION
