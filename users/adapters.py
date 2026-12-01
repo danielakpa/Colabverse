@@ -17,9 +17,7 @@ class CodeViewSocialAccountAdapter(DefaultSocialAccountAdapter):
     """
 
     def is_open_for_signup(self, request, sociallogin):
-        """
-        Allow new registrations through Google only.
-        """
+        """Allow new registrations through Google only."""
 
         if sociallogin.account.provider != "google":
             return False
@@ -27,9 +25,7 @@ class CodeViewSocialAccountAdapter(DefaultSocialAccountAdapter):
         return super().is_open_for_signup(request, sociallogin)
 
     def populate_user(self, request, sociallogin, data):
-        """
-        Populate a new ColabVerse user with Google's account details.
-        """
+        """Populate a new user with Google's account details."""
 
         user = super().populate_user(request, sociallogin, data)
 
@@ -59,16 +55,21 @@ class CodeViewSocialAccountAdapter(DefaultSocialAccountAdapter):
         exception=None,
         extra_context=None,
     ):
-        """
-        Log safe diagnostic details when social authentication fails.
-        """
+        """Log the OAuth error without exposing credentials."""
+
+        error_message = "No additional error information"
+
+        if exception and exception.args:
+            error_message = str(exception.args[0])[:500]
 
         logger.error(
-            "Social authentication failed: provider=%s, "
-            "error_type=%s, exception_type=%s",
+            "Social authentication failed: "
+            "provider=%s, error_type=%s, "
+            "exception_type=%s, details=%s",
             getattr(provider, "id", "unknown"),
             type(error).__name__ if error is not None else "None",
             type(exception).__name__ if exception is not None else "None",
+            error_message,
         )
 
         return super().on_authentication_error(
