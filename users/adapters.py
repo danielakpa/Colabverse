@@ -47,6 +47,34 @@ class CodeViewSocialAccountAdapter(DefaultSocialAccountAdapter):
 
         return user
 
+    def list_apps(self, request, provider=None, client_id=None):
+        """Log which Google OAuth applications are available."""
+
+        apps = super().list_apps(
+            request,
+            provider=provider,
+            client_id=client_id,
+        )
+
+        for app in apps:
+            secret = app.secret or ""
+
+            logger.warning(
+                "OAuth application diagnostic: "
+                "provider=%s, app_id=%s, client_id=%s, "
+                "source=%s, secret_present=%s, "
+                "secret_length=%s, secret_has_outer_whitespace=%s",
+                app.provider,
+                app.pk,
+                app.client_id,
+                "database" if app.pk else "settings",
+                bool(secret),
+                len(secret),
+                secret != secret.strip(),
+            )
+
+        return apps
+
     def on_authentication_error(
         self,
         request,
