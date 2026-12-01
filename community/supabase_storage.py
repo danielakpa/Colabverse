@@ -1,6 +1,7 @@
 """Supabase Storage backends for public avatars and private files."""
 
 from functools import cached_property
+from pathlib import PurePosixPath
 
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -77,27 +78,17 @@ class _SupabaseStorage(Storage):
     def exists(self, name):
         """Check whether a file exists in Supabase Storage."""
 
-        from storage3.exceptions import StorageApiError
+        if not name:
+            return False
 
-        try:
-            # Attempt to download the file.
-            self.bucket.download(name)
+        folder, _, filename = name.rpartition("/")
 
-            # The file exists.
-            return True
+        files = self.bucket.list(path=folder)
 
-        except StorageApiError as exc:
-            # Supabase reports missing files using this message.
-            error_message = str(
-                getattr(exc, "message", "")
-            ).strip().lower()
-
-            # A missing file is normal before uploading.
-            if error_message == "object not found":
-                return False
-
-            # Raise unexpected storage errors.
-            raise
+        return any(
+            item.get("name") == filename
+            for item in files
+        )
 
     def size(self, name):
         """Return the size of a stored file."""
