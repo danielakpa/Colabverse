@@ -15,12 +15,17 @@ and invitations.py.
 
 import httpx
 
+import hashlib
 import json
 import logging
+import time
 
 
 from community.github_auth import (
     GitHubAuthError,
+    GitHubRateLimitError,
+    check_installation_rate_limit,
+    record_installation_rate_limit,
     github_api_request,
     get_installation_access_token,
 )
@@ -41,6 +46,7 @@ from django.contrib import messages
 from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import ValidationError
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import (
@@ -76,6 +82,7 @@ from .permissions import (
     can_view_group,
     can_manage_group_members,
 )
+from email.utils import parsedate_to_datetime
 
 logger = logging.getLogger(__name__)
 
@@ -186,25 +193,184 @@ def broadcast_group_event(group_name, event_type, data):
     )
 
 
-def github_request_json(url):
-    """
-    Request JSON from the GitHub API.
+# Shared rate-limit record for public GitHub API requests.
+PUBLIC_GITHUB_RATE_LIMIT_KEY = "github:public:rate_limit"
 
-    The timeout prevents an external service from
-    keeping a Django request waiting indefinitely.
+
+def check_public_github_rate_limit():
     """
+    Check whether public GitHub API requests are temporarily blocked.
+    """
+
+    blocked_until = cache.get(PUBLIC_GITHUB_RATE_LIMIT_KEY)
+
+    if blocked_until is None:
+        return
+
+    retry_after = int(blocked_until - time.time())
+
+    if retry_after > 0:
+        raise GitHubRateLimitError(retry_after)
+
+    cache.delete(PUBLIC_GITHUB_RATE_LIMIT_KEY)
+
+
+def record_public_github_rate_limit(headers, status_code=200, response_body=""):
+    """
+    Record primary and secondary GitHub rate limits.
+
+    All public requests share this service-level rate-limit record.
+    """
+
+    remaining = headers.get("X-RateLimit-Remaining")
+    reset_at = headers.get("X-RateLimit-Reset")
+    retry_header = headers.get("Retry-After")
+
+    response_body = response_body.lower()
+
+    secondary_rate_limit = (
+        "secondary rate limit" in response_body
+        or "rate limit exceeded" in response_body
+        or "abuse detection" in response_body
+    )
+
+    rate_limited = (
+        status_code == 429
+        or (
+            status_code == 403
+            and (
+                remaining == "0"
+                or retry_header is not None
+                or secondary_rate_limit
+            )
+        )
+    )
+
+    retry_after = None
+
+    if rate_limited:
+
+        retry_after = 60
+
+        if retry_header:
+
+            try:
+                retry_after = max(1, int(retry_header))
+
+            except ValueError:
+                try:
+                    retry_time = parsedate_to_datetime(
+                        retry_header
+                    ).timestamp()
+
+                    retry_after = max(
+                        1,
+                        int(retry_time - time.time()),
+                    )
+
+                except (TypeError, ValueError, OverflowError):
+                    pass
+
+        elif remaining == "0" and reset_at:
+
+            try:
+                retry_after = max(
+                    1,
+                    int(reset_at) - int(time.time()),
+                )
+            except ValueError:
+                pass
+
+    elif remaining == "0" and reset_at:
+
+        try:
+            retry_after = max(
+                1,
+                int(reset_at) - int(time.time()),
+            )
+        except ValueError:
+            pass
+
+    if retry_after is not None:
+
+        cache.set(
+            PUBLIC_GITHUB_RATE_LIMIT_KEY,
+            time.time() + retry_after,
+            timeout=retry_after,
+        )
+
+    if rate_limited:
+        raise GitHubRateLimitError(retry_after)
+
+def github_request_json(url, group_id=None):
+    """
+    Request public GitHub API JSON and monitor shared rate limits.
+    """
+
+    # Check the shared public API allowance before making a request.
+    check_public_github_rate_limit()
 
     github_request = Request(
         url,
         headers={
             "Accept": "application/vnd.github+json",
-            "User-Agent": "CodeView",
+            "User-Agent": "ColabVerse",
         },
     )
 
-    with urlopen(github_request, timeout=10) as response:
-        return json.load(response)
+    try:
+        with urlopen(github_request, timeout=10) as response:
 
+            # Record GitHub's public API rate-limit information.
+            record_public_github_rate_limit(
+                response.headers,
+                response.status,
+            )
+
+            logger.info(
+                "GitHub public API rate limit | "
+                "group_id=%s | limit=%s | remaining=%s | "
+                "used=%s | reset=%s",
+                group_id,
+                response.headers.get("X-RateLimit-Limit"),
+                response.headers.get("X-RateLimit-Remaining"),
+                response.headers.get("X-RateLimit-Used"),
+                response.headers.get("X-RateLimit-Reset"),
+            )
+
+            return json.load(response)
+
+    except GitHubRateLimitError:
+        raise
+
+    except HTTPError as error:
+
+        # Read GitHub's error response for secondary rate-limit detection.
+        error_body = error.read().decode(
+            "utf-8",
+            errors="replace",
+        )
+
+        # Record rate-limit information from unsuccessful responses.
+        record_public_github_rate_limit(
+            error.headers,
+            error.code,
+            error_body,
+        )
+
+        logger.warning(
+            "GitHub public API error | "
+            "group_id=%s | status=%s | limit=%s | remaining=%s | "
+            "used=%s | reset=%s",
+            group_id,
+            error.code,
+            error.headers.get("X-RateLimit-Limit"),
+            error.headers.get("X-RateLimit-Remaining"),
+            error.headers.get("X-RateLimit-Used"),
+            error.headers.get("X-RateLimit-Reset"),
+        )
+
+        raise
 
 # ============================================================
 # 1. GROUP DASHBOARD
@@ -1345,7 +1511,6 @@ def delete_group_message(request, group_id, message_id):
 
     return redirect(group_chat_url(group.id))
 
-
 # ============================================================
 # 13. CONNECT GITHUB REPOSITORY
 # ============================================================
@@ -1402,7 +1567,24 @@ def connect_group_repository(request, group_id):
     )
 
     try:
-        repository_data = github_request_json(api_url)
+        repository_data = github_request_json(
+            api_url,
+            group_id=group.id,
+        )
+
+    except GitHubRateLimitError as error:
+        messages.error(
+            request,
+            (
+                "GitHub is temporarily limiting requests. "
+                f"Please try again in {error.retry_after} seconds."
+            ),
+        )
+
+        return redirect(
+            "meeting_room",
+            group_id=group.id,
+        )
 
     except HTTPError as error:
 
@@ -1434,6 +1616,7 @@ def connect_group_repository(request, group_id):
             request,
             "Unable to contact GitHub. Please try again.",
         )
+
         return redirect(
             "meeting_room",
             group_id=group.id,
@@ -1681,10 +1864,17 @@ def group_repository_files(request, group_id):
                     status=502,
                 )
 
+            # Check the installation's rate limit before
+            # generating another access token.
+            check_installation_rate_limit(
+                repository.github_installation_id
+            )
+
             # Generate a short-lived installation access token.
             # Never store this token in the database or browser.
             installation_token = get_installation_access_token(
-                repository.github_installation_id
+                repository.github_installation_id,
+                group_id=group.id,
             )
 
             # Retrieve private repository files using
@@ -1693,17 +1883,56 @@ def group_repository_files(request, group_id):
                 "GET",
                 endpoint,
                 token=installation_token,
+                group_id=group.id,
+                installation_id=repository.github_installation_id,
             )
 
         # PUBLIC REPOSITORY
         else:
 
-            # Public repositories do not require GitHub authorization.
-            api_url = f"https://api.github.com{endpoint}"
-
-            repository_data = github_request_json(
-                api_url
+            # Create a shared cache key for this repository tree.
+            # The key is shared across groups connecting the same repo.
+            cache_key = (
+                f"github:public:tree:"
+                f"{owner}:{repo_name}:{branch}"
             )
+
+            # Check whether the repository tree is already cached.
+            repository_data = cache.get(cache_key)
+
+            # Contact GitHub only when the cache is empty or expired.
+            if repository_data is None:
+
+                # Public repositories do not require authentication.
+                api_url = f"https://api.github.com{endpoint}"
+
+                repository_data = github_request_json(
+                    api_url,
+                    group_id=group.id,
+                )
+
+                # Cache the repository tree for five minutes.
+                cache.set(
+                    cache_key,
+                    repository_data,
+                    timeout=300,
+                )
+
+    except GitHubRateLimitError as error:
+
+        response = JsonResponse(
+            {
+                "error": (
+                    "GitHub rate limit reached. "
+                    "Please try again shortly."
+                )
+            },
+            status=429,
+        )
+
+        response["Retry-After"] = str(error.retry_after)
+
+        return response
 
     except GitHubAuthError:
 
@@ -1755,7 +1984,7 @@ def group_repository_files(request, group_id):
             status=422,
         )
 
-    # Convert GitHub's tree format into CodeView's explorer format.
+    # Convert GitHub's tree format into ColabVerse's explorer format.
     files = []
 
     for item in repository_data.get("tree", []):
@@ -1788,7 +2017,7 @@ def group_repository_files(request, group_id):
         }
     )
 
-# ============================================================
+# # ============================================================
 # 15. GITHUB REPOSITORY FILE CONTENT
 # ============================================================
 @login_required
@@ -1898,13 +2127,19 @@ def group_repository_file_content(request, group_id):
                     status=502,
                 )
 
-            # Generate a short-lived installation access token.
-            installation_token = get_installation_access_token(
+            # Check the installation's rate limit before
+            # requesting another access token.
+            check_installation_rate_limit(
                 repository.github_installation_id
             )
 
+            # Generate a short-lived installation access token.
+            installation_token = get_installation_access_token(
+                repository.github_installation_id,
+                group_id=group.id,
+            )
+
             # Authenticate directly with GitHub.
-            # Use the raw-content media type to retrieve file bytes.
             with httpx.Client(
                 timeout=10.0,
                 follow_redirects=False,
@@ -1917,14 +2152,32 @@ def group_repository_file_content(request, group_id):
                         "Accept": "application/vnd.github.raw+json",
                         "Authorization": f"Bearer {installation_token}",
                         "X-GitHub-Api-Version": "2022-11-28",
-                        "User-Agent": "CodeView",
+                        "User-Agent": "ColabVerse",
                     },
+                )
+
+                # Record GitHub's rate-limit information for this group.
+                logger.info(
+                    "GitHub private file API rate limit | "
+                    "group_id=%s | limit=%s | remaining=%s | "
+                    "used=%s | reset=%s | resource=%s",
+                    group.id,
+                    response.headers.get("X-RateLimit-Limit"),
+                    response.headers.get("X-RateLimit-Remaining"),
+                    response.headers.get("X-RateLimit-Used"),
+                    response.headers.get("X-RateLimit-Reset"),
+                    response.headers.get("X-RateLimit-Resource"),
+                )
+
+                # Record the installation's GitHub rate-limit information.
+                record_installation_rate_limit(
+                    repository.github_installation_id,
+                    response,
                 )
 
                 # Raise an exception for unsuccessful responses.
                 response.raise_for_status()
 
-                # Do not download files larger than the preview limit.
                 # Stream the response to enforce the size limit.
                 raw_content = bytearray()
 
@@ -1947,20 +2200,62 @@ def group_repository_file_content(request, group_id):
         # PUBLIC REPOSITORY
         else:
 
-            # Public repositories do not require authentication.
-            github_request = Request(
-                api_url,
-                headers={
-                    "Accept": "application/vnd.github.raw+json",
-                    "User-Agent": "CodeView",
-                },
-            )
+            # Create a shared cache key for this public file.
+            cache_identifier = hashlib.sha256(
+                (
+                    f"{owner}:{repo_name}:"
+                    f"{branch}:{file_path}"
+                ).encode("utf-8")
+            ).hexdigest()
 
-            with urlopen(github_request, timeout=10) as response:
+            cache_key = f"github:public:file:{cache_identifier}"
 
-                raw_content = response.read(
-                    max_file_size + 1
+            # Check whether the file content is already cached.
+            raw_content = cache.get(cache_key)
+
+            # Contact GitHub only when the cache is empty or expired.
+            if raw_content is None:
+
+                # Check the shared public GitHub API cooldown.
+                check_public_github_rate_limit()
+
+                # Public repositories do not require authentication.
+                github_request = Request(
+                    api_url,
+                    headers={
+                        "Accept": "application/vnd.github.raw+json",
+                        "User-Agent": "ColabVerse",
+                    },
                 )
+
+                with urlopen(github_request, timeout=10) as response:
+
+                    # Record GitHub's public API rate-limit information.
+                    record_public_github_rate_limit(
+                        response.headers,
+                        response.status,
+                    )
+
+                    logger.info(
+                        "GitHub public file API rate limit | "
+                        "group_id=%s | limit=%s | remaining=%s | "
+                        "used=%s | reset=%s",
+                        group.id,
+                        response.headers.get("X-RateLimit-Limit"),
+                        response.headers.get("X-RateLimit-Remaining"),
+                        response.headers.get("X-RateLimit-Used"),
+                        response.headers.get("X-RateLimit-Reset"),
+                    )
+
+                    raw_content = response.read(max_file_size + 1)
+
+                # Cache files only when they are within the preview limit.
+                if len(raw_content) <= max_file_size:
+                    cache.set(
+                        cache_key,
+                        raw_content,
+                        timeout=300,
+                    )
 
     # STEP 6: Handle GitHub HTTP errors.
     except httpx.HTTPStatusError as error:
@@ -1984,7 +2279,56 @@ def group_repository_file_content(request, group_id):
             status=502,
         )
 
+    # Handle GitHub rate-limit errors.
+    except GitHubRateLimitError as error:
+
+        response = JsonResponse(
+            {
+                "error": (
+                    "GitHub rate limit reached. "
+                    "Please try again shortly."
+                )
+            },
+            status=429,
+        )
+
+        response["Retry-After"] = str(error.retry_after)
+
+        return response
+
     except HTTPError as error:
+
+        # Read GitHub's error response for secondary rate-limit detection.
+        error_body = error.read().decode(
+            "utf-8",
+            errors="replace",
+        )
+
+        # Record public GitHub rate-limit information.
+        try:
+            record_public_github_rate_limit(
+                error.headers,
+                error.code,
+                error_body,
+            )
+
+        except GitHubRateLimitError as rate_error:
+
+            response = JsonResponse(
+                {
+                    "error": (
+                        "GitHub rate limit reached. "
+                        "Please try again shortly."
+                    )
+                },
+                status=429,
+            )
+
+            response["Retry-After"] = str(
+                rate_error.retry_after
+            )
+
+            return response
 
         if error.code == 404:
             message = "File not found in the connected repository."

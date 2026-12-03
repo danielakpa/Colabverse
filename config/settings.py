@@ -307,16 +307,54 @@ LOGIN_URL = "login"
 # Redis is required in production so all WebSocket connections can exchange
 # events reliably, including membership revocations and meeting notifications.
 REDIS_URL = os.environ.get("REDIS_URL", "")
+
+
 if REDIS_URL:
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
-            "CONFIG": {"hosts": [REDIS_URL]},
+            "CONFIG": {
+                "hosts": [
+                    {
+                        "address": REDIS_URL,
+                        "socket_timeout": None,
+                        "socket_connect_timeout": 15,
+                    }
+                ],
+            },
         }
     }
+
 elif DEBUG:
     CHANNEL_LAYERS = {
         "default": {"BACKEND": "channels.layers.InMemoryChannelLayer"}
+    }
+else:
+    raise RuntimeError("REDIS_URL must be configured in production.")
+
+
+# ============================================================
+# DJANGO CACHE
+# ============================================================
+
+# Use Redis in production so all workers share cached data.
+if REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "TIMEOUT": 300,
+        }
+    }
+
+# Use local memory during development.
+elif DEBUG:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "colabverse-cache",
+            "TIMEOUT": 300,
+        }
     }
 else:
     raise RuntimeError("REDIS_URL must be configured in production.")
@@ -466,3 +504,30 @@ SUPABASE_PUBLIC_BUCKET = os.environ.get("SUPABASE_PUBLIC_BUCKET", "profile_pictu
 SUPABASE_PRIVATE_BUCKET = os.environ.get("SUPABASE_PRIVATE_BUCKET", "group_files")
 if not DEBUG and (not SUPABASE_URL or not SUPABASE_SECRET_KEY):
     raise RuntimeError("SUPABASE_URL and SUPABASE_SECRET_KEY are required in production.")
+
+
+# ============================================================
+# LOGGING CONFIGURATION
+# ============================================================
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+        },
+    },
+    "loggers": {
+        "community.views": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        "community.github_auth": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+    },
+}

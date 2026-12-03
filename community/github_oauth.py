@@ -73,26 +73,37 @@ def broadcast_repository_update(group_id):
     is successfully connected or replaced.
 
     Never send GitHub credentials or access tokens.
+
+    A failed notification must not affect a successful
+    repository connection.
     """
 
-    # Get the configured Django Channels layer.
-    channel_layer = get_channel_layer()
+    try:
+        # Get the configured Django Channels layer.
+        channel_layer = get_channel_layer()
 
-    if channel_layer is None:
-        return
+        if channel_layer is None:
+            return
 
-    # Send the repository-change event.
-    async_to_sync(channel_layer.group_send)(
-        f"group_repository_updates_{group_id}",
-        {
-            "type": "repository.updated",
-            "data": {
-                "type": "repository_updated",
-                "group_id": group_id,
+        # Send the repository-change event.
+        async_to_sync(channel_layer.group_send)(
+            f"group_repository_updates_{group_id}",
+            {
+                "type": "repository.updated",
+                "data": {
+                    "type": "repository_updated",
+                    "group_id": group_id,
+                },
             },
-        },
-    )
+        )
 
+    except Exception:
+        # Redis or Channels failure must not break
+        # the already-committed repository connection.
+        logger.exception(
+            "Failed to broadcast repository update | group_id=%s",
+            group_id,
+        )
 def get_valid_repository_approval(group, user):
     """
     Find the developer's current approved repository request.
@@ -286,6 +297,7 @@ def start_github_authorization(request, group_id):
         "client_id": settings.GITHUB_CLIENT_ID,
         "redirect_uri": settings.GITHUB_OAUTH_CALLBACK_URL,
         "state": state,
+        "scope": "repo",
     }
 
     authorization_url = (

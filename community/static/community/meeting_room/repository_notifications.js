@@ -304,6 +304,13 @@ document.addEventListener("DOMContentLoaded", () => {
                 "Repository request WebSocket disconnected."
             );
 
+            // TEMPORARY DIAGNOSTIC LOGGING
+            console.log("WebSocket close details:", {
+                code: event.code,
+                reason: event.reason,
+                wasClean: event.wasClean
+            });
+
             if (pageIsClosing) {
                 return;
             }

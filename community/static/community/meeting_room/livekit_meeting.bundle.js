@@ -32707,26 +32707,47 @@
     }
     function getParticipantTile(participant) {
       const identity = participant.identity;
+      const isLocal = room && participant === room.localParticipant;
+
       if (participantTiles.has(identity)) {
-        return participantTiles.get(identity);
+        const existingTile = participantTiles.get(identity);
+
+        existingTile.tile.classList.toggle(
+          "livekit-local-participant",
+          Boolean(isLocal)
+        );
+
+        return existingTile;
       }
+
       const tile = document.createElement("div");
       tile.className = "livekit-participant";
       tile.dataset.identity = identity;
+
+      if (isLocal) {
+        tile.classList.add("livekit-local-participant");
+      }
+
       const name = document.createElement("strong");
       name.className = "livekit-participant-name";
-      const isLocal = room && participant === room.localParticipant;
-      name.textContent = isLocal ? "You" : participant.name || participant.identity || "Developer";
+      name.textContent = isLocal
+        ? "You"
+        : participant.name || participant.identity || "Developer";
+
       const mediaContainer = document.createElement("div");
       mediaContainer.className = "livekit-participant-media";
+
       tile.appendChild(name);
       tile.appendChild(mediaContainer);
       participants.appendChild(tile);
+
       const tileData = {
         tile,
         mediaContainer
       };
+
       participantTiles.set(identity, tileData);
+
       return tileData;
     }
     function attachParticipantTrack(participant, track, publication) {
